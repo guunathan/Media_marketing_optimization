@@ -4,8 +4,8 @@
 
 ติดตั้งแพ็กเกจจาก `requirements.txt` ก่อน และใส่อีเมลของผู้ใช้เองใน `META_CONTACT_EMAIL` ก่อนดึงข้อมูลจาก SEC
 
-| ไฟล์ | หัวข้อในโน้ตบุ๊ก |
-|---|---|---|
+| ไฟล์ | หัวข้อในโน้ตบุ๊ก|
+|---|---|
 | `00_pysimmmulator_simulation.py` | PySiMMMulator simulation (CONFIG, Meta CPM scaler, Google Search CPC scaler) |
 | `01_kaggle_datasets.py` | Kaggle datasets (7 sets) |
 | `02_holidays_thailand.py` | Thai holidays (holidays library) |
