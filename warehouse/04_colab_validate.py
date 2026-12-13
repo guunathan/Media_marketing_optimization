@@ -259,8 +259,13 @@ def validate_staging(conn):
 
 # ----------------------------- MART -----------------------------
 def validate_mart(conn):
+    built = q(conn, "select count(*) as n from meta.build_run where layer = 'mart' and status = 'success'").n[0]
+    if not _exists(conn, "mart", "mmm_weekly") and int(built) == 0:
+        check("mart", "*", "mart_not_built_yet", True, "INFO",
+              observed="mart ยังไม่ถูกสร้าง (BUILD_MART = False) รอ EDA / feature selection", expected="ไม่บังคับ")
+        return
     if not _exists(conn, "mart", "mmm_weekly"):
-        check("mart", "mmm_weekly", "table_exists", False, observed="ยังไม่มี", expected="รัน 03"); return
+        check("mart", "mmm_weekly", "table_exists", False, observed="ยังไม่มี", expected="รัน 03 ด้วย BUILD_MART = True"); return
     m = q(conn, "select * from mart.mmm_weekly order by week_start")
     m["week_start"] = pd.to_datetime(m["week_start"])
     check("mart", "mmm_weekly", "has_rows", len(m) > 0, observed=len(m), expected="> 0")

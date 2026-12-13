@@ -1,7 +1,12 @@
 # =====================================================================
-# 03_colab_build_staging_mart.py  |  raw -> staging (รายสัปดาห์) -> mart (ชุดข้อมูลเทรน MMM)
+# 03_colab_build_staging_mart.py  |  raw -> staging (รายสัปดาห์) และ (ทางเลือก, ปิดไว้) -> mart
 # รันใน Google Colab หลัง 02_colab_load_raw.py (ไม่ต้องรัน notebook เดิมซ้ำ อ่านจาก Supabase อย่างเดียว)
 # Secrets: SUPABASE_DB_URL (Session pooler, port 5432)
+#
+# ค่าเริ่มต้น BUILD_MART = False: สร้างเฉพาะ staging เท่านั้น mart ยังว่างจนกว่าจะทำ EDA / feature selection / feature engineering เสร็จ
+#   เหตุผล: staging แค่จัดหน่วยเวลา (รวมเป็นรายสัปดาห์) ยังไม่ได้ clean (outlier/ค่าว่าง) ไม่ได้ transform และไม่ได้เลือกฟีเจอร์
+#   โค้ด mart ด้านล่างเป็นเพียงการ "ต่อทุกคอลัมน์เข้าด้วยกัน" (ไม่ใช่ชุดข้อมูลที่เลือกแล้ว) ตั้ง BUILD_MART = True เฉพาะเมื่ออยากได้ตารางเตรียมสำหรับสำรวจ
+#   เมื่อ EDA เสร็จ ให้แก้ build_mart() ให้ใส่เฉพาะฟีเจอร์ที่เลือกและ transform ที่ตัดสินใจแล้ว (fit ด้วย split = 'train' เท่านั้น)
 #
 # staging.wk_<ตาราง raw> : 1 แถว = 1 สัปดาห์ (เริ่มวันจันทร์) x หมวด (เช่น channel) ถ้าตารางเป็นแบบ long
 #   - รายวัน/รายชั่วโมง -> รวมเป็นสัปดาห์ ตามกฎคอลัมน์ (sum / mean / max+days) บันทึกกฎทุกคอลัมน์ใน meta.staging_column
@@ -27,6 +32,7 @@ import numpy as np
 import pandas as pd
 
 # ----------------------------- ตั้งค่า -----------------------------
+BUILD_MART = False                                          # False = สร้างเฉพาะ staging (mart ว่างไว้รอ EDA/feature selection)
 TARGET = ("pysimmmulator_daily", "total_revenue")          # (ตาราง raw, คอลัมน์) ของ target
 MEDIA_RX = r"_(spend|impressions|clicks)$"                 # คอลัมน์ media จากตาราง target
 STAGING_SKIP = {                                            # ตาราง raw ที่ไม่เข้า staging + เหตุผล
@@ -449,7 +455,10 @@ def main():
             raise RuntimeError("ยังไม่มีการโหลด raw ที่สำเร็จ: รัน 02_colab_load_raw.py ก่อน")
         load_id, append_mode = int(lr.load_id[0]), lr.raw_mode[0] == "append"
         res = {}
-        for layer in ("staging", "mart"):
+        layers = ("staging", "mart") if BUILD_MART else ("staging",)
+        if not BUILD_MART:
+            print("BUILD_MART = False: สร้างเฉพาะ staging (mart ยังไม่ถูกสร้าง รอ EDA / feature selection)")
+        for layer in layers:
             with conn.cursor() as cur:
                 cur.execute("insert into meta.build_run (layer, source_load_id) values (%s, %s) returning build_id",
                             (layer, load_id))
@@ -473,7 +482,7 @@ def main():
             res[layer] = status
             if status == "failed":
                 break
-        print("\nผล:", res, "| ขั้นต่อไป: รัน 04_colab_validate.py")
+        print("\nผล:", res, "| ขั้นต่อไป: รัน 04_colab_validate.py แล้วทำ EDA จาก staging.wk_* ใน notebook")
     finally:
         conn.close()
 
