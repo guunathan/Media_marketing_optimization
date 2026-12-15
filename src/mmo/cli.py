@@ -54,6 +54,36 @@ def _cmd_validate(args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
+def _cmd_ingest(args: argparse.Namespace) -> int:
+    from mmo import ingestion
+    from mmo.pipeline import collect_all
+
+    sources = [x.strip() for x in args.sources.split(",") if x.strip()] if args.sources else None
+    if sources:
+        unknown = sorted(set(sources) - set(ingestion.SOURCES))
+        if unknown:
+            print(f"unknown sources: {', '.join(unknown)} (known: {', '.join(ingestion.SOURCES)})", file=sys.stderr)
+            return 2
+    ns = collect_all(sources, simulate=not args.no_simulation)
+    cat = ns["data_catalog_df"]
+    reg = cat[cat["registered"] == 1]
+    print(f"collected {len(cat)} tables ({len(reg)} registered, {int(reg['n_rows'].sum()):,} rows)")
+    if args.dry_run:
+        for r in reg.sort_values("table_name").itertuples():
+            print(f"  {r.table_name:45} {r.n_rows:>9,} rows  {r.grain}")
+        return 0
+
+    from mmo.warehouse import LoadOptions, load_raw
+    from mmo.warehouse.common import connect as wh_connect
+
+    only = {x.strip() for x in args.only_tables.split(",") if x.strip()} if args.only_tables else None
+    opts = LoadOptions(only_tables=only, upload_files=args.upload_files)
+    with wh_connect(args.dsn, app="mmo_ingest") as conn:
+        load_id = load_raw(conn, ns, opts)
+    print(f"load_id={load_id}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mmo", description="Media mix modelling pipeline")
     parser.add_argument("--version", action="version", version=f"mmo {__version__}")
@@ -68,6 +98,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("status", help="show which migrations are applied")
     p.add_argument("--dsn", help=dsn_help)
     p.set_defaults(func=_cmd_status)
+
+    p = sub.add_parser("ingest", help="collect public and simulated data, catalog it and load it into raw")
+    p.add_argument("--dsn", help=dsn_help)
+    p.add_argument("--sources", help="comma-separated public sources to collect (default: all)")
+    p.add_argument("--no-simulation", action="store_true", help="skip the PySiMMMulator chain")
+    p.add_argument("--only-tables", help="comma-separated tables to load (default: every registered table)")
+    p.add_argument("--upload-files", action="store_true", help="also upload downloaded source files to Storage")
+    p.add_argument("--dry-run", action="store_true", help="collect and catalog only, do not touch the database")
+    p.set_defaults(func=_cmd_ingest)
 
     p = sub.add_parser("stage", help="build weekly staging tables from the latest raw load")
     p.add_argument("--dsn", help=dsn_help)
