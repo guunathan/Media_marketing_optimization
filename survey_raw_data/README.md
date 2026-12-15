@@ -1,12 +1,12 @@
 # survey_raw_data
 
-โค้ดจาก Colab notebook `ads_survey.ipynb`
+โค้ดจาก Colab notebook `ads_survey.ipynb` (อัปเดตล่าสุด 15 ธ.ค. 2026) รันตามลำดับเลขไฟล์
 
 ติดตั้งแพ็กเกจจาก `requirements.txt` ก่อน และใส่อีเมลของผู้ใช้เองใน `META_CONTACT_EMAIL` ก่อนดึงข้อมูลจาก SEC
 
-| ไฟล์ | หัวข้อในโน้ตบุ๊ก|
+| ไฟล์ | ข้อมูลในไฟล์นี้ |
 |---|---|
-| `00_pysimmmulator_simulation.py` | PySiMMMulator simulation (CONFIG, Meta CPM scaler, Google Search CPC scaler) |
+| `00_pysimmmulator_simulation.py` | PySiMMMulator simulation (CONFIG เป็นบาท: CPM/CPC ไทยจาก Stackmatix, WordStream, Relevant Audience, AOV 500 บาท, CVR จาก MHI funnel; Meta CPM scaler, Google Search CPC scaler) |
 | `01_kaggle_datasets.py` | Kaggle datasets (7 sets) |
 | `02_holidays_thailand.py` | Thai holidays (holidays library) |
 | `03_weather_open_meteo.py` | Weather (Open-Meteo, Bangkok) |
@@ -40,5 +40,9 @@
 | `31_pm2_5.py` | PM2.5: Bangkok & vicinity daily (PCD stations 2015–2024 + Open-Meteo Air Quality 2022-08 →) |
 | `32_general_online_interest_proxy.py` | General online interest proxy: Thai Wikipedia daily pageviews (whole site, Wikimedia API) |
 | `33_event_flags.py` | Event flags: government stimulus, major events & platform changes (real dates, 2015–2025) |
-| `34_lift_experiments.py` | Lift experiments: geo holdout & conversion lift (simulated from PySiMMMulator, 2015–2025) |
+| `34_lift_experiments.py` | Lift experiments: geo holdout & conversion lift (simulated from PySiMMMulator, 2015–2025; เลือกฐานรายได้ได้ `LX_REVENUE_BASE` = auto / calibrated / sim) |
 | `35_data_catalog_and_anomaly_flags.py` | Data catalog & anomaly flags (data_source / extracted_at / api_version / is_imputed / is_synthetic / anomaly_flag) |
+| `36_config_check_roas_conversions_profit.py` | Config check: ROAS เทียบ benchmark, conversions เทียบ funnel (MHI / WordStream), กำไรตามจริง (THB CONFIG) |
+| `37_target_y_calibrated_baseline.py` | Target y แผน B: baseline revenue ปรับเทียบจากหลักฐานสาธารณะ (e-Conomy SEA, Criteo 11.11, Priceza ช่วงโควิด) ยอดจากโฆษณาใช้ของ sim เดิม + ตรวจ y ใหม่ |
+| `38_register_y_in_data_catalog.py` | ลงทะเบียนตาราง y แผน B (y_calibrated_daily / y_true_control_effects / y_calibration_targets) ใน data_catalog_df เพื่อโหลดเข้า Supabase |
+| `39_lift_experiments_on_y_plan_b.py` | สร้าง lift test ใหม่บน y แผน B (หน่วยทดลองชุดเดิม, ผลจริง true_* ไม่เปลี่ยน) |
