@@ -104,7 +104,7 @@ with _ms_conn.cursor() as _c:
     _c.execute("select to_regclass('model.training_run') is not null")
     if not _c.fetchone()[0]:
         _ms_conn.close()
-        raise RuntimeError("ยังไม่มี schema model: รัน 05_model_schema.sql ใน Supabase SQL Editor ก่อน")
+        raise RuntimeError("ยังไม่มี schema model: รัน sql/migrations/002_model_schema.sql ใน Supabase SQL Editor ก่อน")
 
 _ms_metric_cols = ("MAPE_%", "WAPE_%", "RMSE_log", "bias_%")
 _ms_roi_metric_cols = ("ROI_MAE", "ROI_x_true_median", "ROI_rank_corr", "total_ads_contrib_vs_true")

@@ -1,1 +1,97 @@
-# Media_marketing_optimization
+# Media Mix Modelling & Ad Budget Optimisation (Thailand)
+
+[![ci](https://github.com/guunathan/media_marketing_optimization/actions/workflows/ci.yml/badge.svg)](https://github.com/guunathan/media_marketing_optimization/actions/workflows/ci.yml)
+
+End-to-end project that splits a fixed ad budget across Facebook, Instagram, TikTok, YouTube and Google Search to maximise ROI for a Thai e-commerce shop. It covers both halves of the work:
+
+- **Data engineering**: collect 40 public and simulated datasets, load them into a layered Postgres warehouse on Supabase (`meta` → `raw` → `staging` → `mart` → `model`), validate every load, version the schema with migrations.
+- **Data science**: clean and transform weekly features without leakage, compare 10 media mix models against a seasonal-naive baseline, check estimated ROI against the simulator's true ROI, then search for the best budget split with 10 optimisation methods.
+
+> All sales and ad-spend data is **simulated** with [PySiMMMulator](https://pypi.org/project/pysimmmulator/) and calibrated to public Thai benchmarks. Context features (holidays, weather, PM2.5, fuel price, school terms, paydays, online interest, population) are real public data. Because the simulator knows the true effect of each channel, every model can be scored on whether it recovers the truth, not only on forecast error.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph DE["Data engineering"]
+        S["Public sources<br/>APIs, Kaggle, PySiMMMulator"] --> I["Ingest + simulate"]
+        I --> R[("raw<br/>1 table per source")]
+        R -->|validate| ST[("staging<br/>weekly, Monday")]
+        ST --> M[("mart<br/>clean + transform")]
+    end
+    subgraph DS["Data science"]
+        M --> T["Train 10 models<br/>scored vs true ROI"]
+        T --> O["Budget optimiser<br/>THB per channel"]
+        O --> MO[("model<br/>runs, metrics, plans")]
+        MO --> RES["Results"]
+    end
+```
+
+| Layer | Holds | Built by |
+|---|---|---|
+| `meta` | source registry, load and build runs, validation results, train/valid/test split | migrations + loaders |
+| `raw` | one table per source, exactly as collected, with load id and extraction time | `colab/02_warehouse/load_raw.py` |
+| `staging` | every raw table aligned to Monday weeks (Asia/Bangkok), aggregation rule logged per column | `colab/02_warehouse/build_staging_mart.py` |
+| `mart` | model-ready weekly dataset and feature registry | `colab/03_features/` |
+| `model` | training runs, metrics, ROI per channel, weekly predictions, optimiser plans | `colab/04_models/02_save_model_results.py` |
+
+## Repository layout
+
+```
+├── src/mmo/              Python package: config, secrets, database, CLI
+├── sql/migrations/       versioned warehouse schema, applied with `mmo migrate`
+├── colab/                original notebook cells, being moved into src/mmo stage by stage
+│   ├── 01_data_collection/
+│   ├── 02_warehouse/
+│   ├── 03_features/
+│   ├── 04_models/
+│   └── 05_optimization/
+├── tests/                unit tests and migration tests against Postgres 16
+├── .github/workflows/    CI: lint, tests, migrations on a fresh Postgres
+├── Makefile
+└── pyproject.toml
+```
+
+## Quickstart
+
+```bash
+git clone https://github.com/guunathan/media_marketing_optimization.git
+cd media_marketing_optimization
+make setup                 # pip install -e ".[dev]"
+cp .env.example .env       # fill in SUPABASE_DB_URL
+make test
+mmo migrate                # create or update the warehouse schemas
+mmo status
+```
+
+In Google Colab:
+
+```python
+!pip install -q "mmo[collect,model] @ git+https://github.com/guunathan/media_marketing_optimization.git"
+```
+
+Secrets are read from environment variables, then Colab Secrets, then a local `.env` file. Nothing secret is stored in the repository; see [`.env.example`](.env.example) for the names.
+
+## Data sources
+
+The full list of the 40 datasets, with source and method for each, is in [`colab/01_data_collection/README.md`](colab/01_data_collection/README.md). Every raw table carries its source URL, extraction time and an `is_synthetic` flag in `meta.source`.
+
+## Modelling approach
+
+- Target: weekly revenue, log-transformed. Spend is scaled on the training period only; adstock and saturation are fitted inside the models.
+- Split by time: train 2015–2023, validation 2024, test 2025. Model choice is locked on validation before the test set is read.
+- Models: seasonal naive, log-Ridge MMM, hybrid NLS MMM, Bayesian hybrid MMM (PyMC), PyMC-Marketing MMM, SARIMAX, gradient boosting, Prophet, Chronos-2 zero-shot, plus lift-test calibrated variants.
+- A model is allowed to drive the budget only if it beats the naive baseline and its total ad contribution is within 0.5–2× the simulator's truth.
+
+## Current status
+
+| Stage | State |
+|---|---|
+| Data collection (40 datasets) | done, in Colab cells |
+| Warehouse schema and loaders | done; schema versioned and tested in CI |
+| Cleaning, transform, feature selection | done, in Colab cells |
+| Model comparison | done. Best test MAPE 4.4% (Chronos-2) vs 16.2% naive; no model yet recovers channel ROI well enough to drive the budget |
+| Budget optimiser | built and tested on simulated truth; waits for a model that passes the rule |
+| Scheduled pipeline | planned: weekly GitHub Actions run of ingest → validate → staging → features |
+
+Refactoring plan: each Colab stage becomes a module in `src/mmo` with a CLI command (`mmo ingest`, `mmo stage`, `mmo features`, `mmo train`, `mmo optimize`), tests, and a scheduled workflow. Heavy Bayesian and Chronos training stays in Colab and calls the same package.

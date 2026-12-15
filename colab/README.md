@@ -1,0 +1,15 @@
+# Colab cells
+
+Original code from the project's Google Colab notebooks, one file per notebook cell or group of cells. The files share variables across cells, so they run only inside a notebook, in numeric order.
+
+Each stage is being moved into the `mmo` package (`src/mmo`) as plain functions with tests and a CLI command. When a stage is moved, its folder here is removed.
+
+| Folder | Notebook stage | Target module |
+|---|---|---|
+| `01_data_collection/` | collect and simulate the 40 raw datasets | `mmo.ingestion`, `mmo.simulation` |
+| `02_warehouse/` | load raw tables, build weekly staging, validate | `mmo.warehouse` |
+| `03_features/` | cleaning, transform, EDA and feature selection | `mmo.features` |
+| `04_models/` | model comparison and saving results to schema `model` | `mmo.models` |
+| `05_optimization/` | budget optimiser comparison | `mmo.optimize` |
+
+The SQL that these cells expect is in `sql/migrations/` and is applied with `mmo migrate`.
