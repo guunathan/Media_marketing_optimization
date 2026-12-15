@@ -28,7 +28,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,collect]"
       - run: ruff check src tests
       - run: ruff format --check src tests
       - run: pytest

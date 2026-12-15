@@ -3,7 +3,7 @@ PYTHON ?= python
 .PHONY: setup lint format test migrate status
 
 setup:
-	$(PYTHON) -m pip install -e ".[dev]"
+	$(PYTHON) -m pip install -e ".[dev,collect]"
 
 lint:
 	ruff check src tests

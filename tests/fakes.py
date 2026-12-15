@@ -115,3 +115,51 @@ def wikimedia(url: str, params: dict) -> FakeResponse:
     items = [{"timestamp": d.strftime("%Y%m%d") + "00", key: int(v)}
              for d, v in zip(days, rng.poisson(scale, len(days)), strict=True)]  # fmt: skip
     return FakeResponse(payload={"items": items})
+
+
+def kaggle_conversion_data(n_campaigns: int = 40) -> pd.DataFrame:
+    rng = np.random.default_rng(7)
+    rows = []
+    for i in range(n_campaigns):
+        for j in range(int(rng.integers(1, 6))):
+            rows.append({"ad_id": 700000 + i * 10 + j, "xyz_campaign_id": [916, 936, 1178][i % 3],
+                         "fb_campaign_id": 100000 + i, "age": ["30-34", "35-39", "40-44", "45-49"][i % 4],
+                         "gender": "MF"[i % 2], "interest": int(rng.integers(2, 115))})  # fmt: skip
+    return pd.DataFrame(rows)
+
+
+def sec_edgar(url: str, params: dict) -> FakeResponse:
+    quarters = pd.period_range("2014Q1", "2026Q3", freq="Q")
+    if url.endswith("CIK0001326801.json"):
+        filed = [(q.end_time + pd.Timedelta(days=30)).strftime("%Y-%m-%d") for q in quarters]
+        recent = {
+            "accessionNumber": [f"0001326801-{q.year % 100:02d}-{q.quarter:06d}" for q in quarters],
+            "filingDate": filed,
+            "reportDate": [""] * len(quarters),
+            "form": ["8-K"] * len(quarters),
+            "items": ["2.02,9.01"] * len(quarters),
+            "primaryDocument": ["form8-k.htm"] * len(quarters),
+        }
+        return FakeResponse(json.dumps({"filings": {"recent": recent, "files": []}}).encode())
+    if url.endswith("index.json"):
+        items = [{"name": "exhibit991.htm"}, {"name": "x.jpg"}]
+        return FakeResponse(json.dumps({"directory": {"item": items}}).encode())
+    acc = url.split("/")[-2]
+    q = int(acc[-6:])
+    yy = int(acc[11:13])
+    impr, price = 10 + (yy * 3 + q) % 25, -8 + (yy * 7 + q * 5) % 20
+    word = "increased" if price >= 0 else "decreased"
+    text = (f"<html><p>In the quarter, ad impressions delivered across our Family of Apps increased by {impr}% "
+            f"year-over-year and the average price per ad {word} by {abs(price)}%.</p></html>")  # fmt: skip
+    return FakeResponse(text.encode())
+
+
+def statcounter(url: str, params: dict) -> FakeResponse:
+    months = pd.period_range("2015-01", "2025-12", freq="M").strftime("%Y-%m")
+    cats = ["Mobile", "Desktop", "Tablet"] if "Platform" in url else ["Android", "iOS", "Windows", "Unknown"]
+    rng = np.random.default_rng(len(url))
+    w = rng.dirichlet(np.ones(len(cats)), len(months)) * 100
+    lines = ["Date," + ",".join(cats)] + [
+        m + "," + ",".join(f"{x:.2f}" for x in r) for m, r in zip(months, w, strict=True)
+    ]
+    return FakeResponse("\n".join(lines).encode())
