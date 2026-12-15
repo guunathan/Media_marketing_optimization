@@ -1,3 +1,0 @@
-holidays
-kagglehub==1.0.3
-pysimmmulator==0.6.2

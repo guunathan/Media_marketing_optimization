@@ -17,7 +17,7 @@ SKIP_TABLES = set()
 ONLY_TABLES = None
 DB_SIZE_BUDGET_MB = 450
 COPY_CHUNK_ROWS = 50_000
-SCHEMA_SQL_PATH = "/content/01_schema.sql"
+SCHEMA_SQL_PATH = "/content/001_warehouse_schema.sql"
 UPLOAD_FILES = True
 STORAGE_BUCKET = "raw-files"
 STORAGE_MAX_MB = 50
@@ -76,7 +76,7 @@ def ensure_schema(conn):
     if ok:
         return
     if not os.path.exists(SCHEMA_SQL_PATH):
-        raise RuntimeError("ยังไม่มี schema meta/raw/staging/mart: รัน 01_schema.sql ใน Supabase SQL Editor "
+        raise RuntimeError("ยังไม่มี schema meta/raw/staging/mart: รัน sql/migrations/001_warehouse_schema.sql ใน Supabase SQL Editor "
                            f"หรืออัปโหลดไฟล์ไว้ที่ {SCHEMA_SQL_PATH} แล้วรันเซลล์นี้ใหม่")
     with open(SCHEMA_SQL_PATH, encoding="utf-8") as f, conn.cursor() as cur:
         cur.execute(f.read())

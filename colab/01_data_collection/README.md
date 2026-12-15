@@ -1,8 +1,8 @@
-# survey_raw_data
+# 01_data_collection
 
 โค้ดจาก Colab notebook `ads_survey.ipynb` (อัปเดตล่าสุด 15 ธ.ค. 2026) รันตามลำดับเลขไฟล์
 
-ติดตั้งแพ็กเกจจาก `requirements.txt` ก่อน และใส่อีเมลของผู้ใช้เองใน `META_CONTACT_EMAIL` ก่อนดึงข้อมูลจาก SEC
+ติดตั้งแพ็กเกจด้วย `pip install -e ".[collect]"` ก่อน และใส่อีเมลของผู้ใช้เองใน `META_CONTACT_EMAIL` ก่อนดึงข้อมูลจาก SEC
 
 | ไฟล์ | ข้อมูลในไฟล์นี้ |
 |---|---|
