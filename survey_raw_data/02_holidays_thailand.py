@@ -129,7 +129,8 @@ plt.show()
 
 
 m = pub.assign(kind=pub["is_observed"].map({False: "regular", True: "observed (in lieu)"}))
-mc = pd.crosstab(m["month"], m["kind"]).reindex(range(1, 13), fill_value=0)
+mc = (pd.crosstab(m["month"], m["kind"])
+        .reindex(index=range(1, 13), columns=["regular", "observed (in lieu)"], fill_value=0))
 
 fig, ax = plt.subplots(figsize=(11, 4))
 bottom = 0

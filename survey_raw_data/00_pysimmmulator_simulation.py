@@ -276,6 +276,10 @@ def install_search_cpc_scaler(Simulate, config, channels=("Google_Search",), mod
     return gs_mult
 
 
+TH_USD_THB = 33.0
+TH_AOV_THB = 500
+_FB_CPM_THB = round((1.20 + 3.20) / 2 * TH_USD_THB, 1)
+
 CONFIG = {
     "basic_params": {
         "years": 11,
@@ -283,9 +287,9 @@ CONFIG = {
         "channels_clicks": ["Google_Search"],
         "frequency_of_campaigns": 1,
         "start_date": "2015/1/1",
-        "true_cvr": {"Facebook": 0.0000750, "Instagram": 0.0001133, "TikTok": 0.0002324,
-                     "YouTube": 0.0003918, "Google_Search": 0.1678},
-        "revenue_per_conv": 100,
+        "true_cvr": {"Facebook": 0.0003682, "Instagram": 0.0004832, "TikTok": 0.0001692,
+                     "YouTube": 0.001626, "Google_Search": 0.0818},
+        "revenue_per_conv": TH_AOV_THB,
     },
     "baseline_params": {
         "base_p": 100000, "trend_p": 100000, "temp_var": 8,
@@ -302,12 +306,15 @@ CONFIG = {
         },
     },
     "media_params": {
-        "true_cpm": {"Facebook": 3.50, "Instagram": 5.00, "TikTok": 6.50, "YouTube": 12.50},
-        "true_cpc": {"Google_Search": 2.60},
+        "true_cpm": {"Facebook": _FB_CPM_THB, "Instagram": round(_FB_CPM_THB * 5.00 / 3.50, 1),
+                     "TikTok": round(_FB_CPM_THB * 6.0 / 13.65, 1), "YouTube": round(_FB_CPM_THB * 12.50 / 3.50, 1)},
+        "true_cpc": {"Google_Search": 6.7},
         "noisy_cpm_cpc": {
-            "Facebook": {"loc": 0.0, "scale": 0.25}, "Instagram": {"loc": 0.0, "scale": 0.5},
-            "TikTok": {"loc": 0.0, "scale": 1.0}, "YouTube": {"loc": 0.0, "scale": 1.0},
-            "Google_Search": {"loc": 0.0, "scale": 0.25},
+            "Facebook": {"loc": 0.0, "scale": round(_FB_CPM_THB * 0.25 / 3.50, 3)},
+            "Instagram": {"loc": 0.0, "scale": round(_FB_CPM_THB * 5.00 / 3.50 * 0.5 / 5.00, 3)},
+            "TikTok": {"loc": 0.0, "scale": round(_FB_CPM_THB * 6.0 / 13.65 * 1.0 / 6.50, 3)},
+            "YouTube": {"loc": 0.0, "scale": round(_FB_CPM_THB * 12.50 / 3.50 * 1.0 / 12.50, 3)},
+            "Google_Search": {"loc": 0.0, "scale": round(6.7 * 0.25 / 2.60, 3)},
         },
     },
     "cvr_params": {
@@ -335,6 +342,24 @@ CONFIG = {
     },
     "output_params": {"aggregation_level": "daily"},
 }
+
+CFG_TARGET_CVR = {"Facebook": 0.845 * 0.152 * 0.422 * 0.468, "Instagram": 0.845 * 0.152 * 0.422 * 0.468,
+                  "TikTok": 0.845 * 0.152 * 0.422 * 0.468, "Google_Search": 0.0818}
+CFG_TARGET_ROAS = {"Facebook": 1.88, "Instagram": 1.52, "TikTok": 1.47, "YouTube": 2.04, "Google_Search": 3.18}
+_mp = CONFIG["media_params"]
+param_source_df = pd.DataFrame([
+    ("Facebook", "CPM", _mp["true_cpm"]["Facebook"], "Stackmatix FB CPM by country 2026: ไทย $1.20-3.20 x 33", "https://stackmatix.com/blog/facebook-ads-cpm-by-country-2026"),
+    ("Instagram", "CPM", _mp["true_cpm"]["Instagram"], "FB x 1.43 (ไม่พบค่าไทย)", ""),
+    ("TikTok", "CPM", _mp["true_cpm"]["TikTok"], "FB ไทย x WordStream TikTok $6 / Stackmatix FB สหรัฐฯ $13.65", "https://www.wordstream.com/blog/tiktok-ads-cost"),
+    ("YouTube", "CPM", _mp["true_cpm"]["YouTube"], "FB x 3.57 (ไม่พบค่าไทย)", ""),
+    ("Google_Search", "CPC", _mp["true_cpc"]["Google_Search"], "Relevant Audience ค่ามัธยฐาน CPC ไทย", "https://www.relevantaudience.com"),
+    ("all", "AOV", TH_AOV_THB, "ค่าสมมติ (ไม่พบ AOV ไทยทางการ); สนค. ส่วนใหญ่ < 1,000 บาท/ครั้ง", "https://www.thairath.co.th/money/economics/thailand_econ/2767158"),
+    ("Facebook/Instagram/TikTok", "CVR click->purchase", CFG_TARGET_CVR["Facebook"], "MHI Meta funnel 2026 (LPV x ATC x checkout x purchase)", ""),
+    ("Google_Search", "CVR click->conv", 0.0818, "WordStream Google Ads benchmarks 2026", "https://www.wordstream.com"),
+    ("YouTube", "ROAS target", 2.04, "Common Thread Q1 2026 iROAS (ข้อยกเว้น: ปรับ true_cvr ให้ตรง)", ""),
+], columns=["channel", "parameter", "value", "source", "url"])
+print("CONFIG (บาท):", _mp["true_cpm"], _mp["true_cpc"], "| AOV", TH_AOV_THB, "| true_cvr", CONFIG["basic_params"]["true_cvr"])
+param_source_df
 
 
 FIX_CLICK_BUG = True
