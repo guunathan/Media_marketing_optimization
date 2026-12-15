@@ -30,19 +30,18 @@ flowchart LR
 | Layer | Holds | Built by |
 |---|---|---|
 | `meta` | source registry, load and build runs, validation results, train/valid/test split | migrations + loaders |
-| `raw` | one table per source, exactly as collected, with load id and extraction time | `colab/02_warehouse/load_raw.py` |
-| `staging` | every raw table aligned to Monday weeks (Asia/Bangkok), aggregation rule logged per column | `colab/02_warehouse/build_staging_mart.py` |
-| `mart` | model-ready weekly dataset and feature registry | `colab/03_features/` |
+| `raw` | one table per source, exactly as collected, with load id and extraction time | `mmo.warehouse.load_raw` |
+| `staging` | every raw table aligned to Monday weeks (Asia/Bangkok), aggregation rule logged per column | `mmo stage` |
+| `mart` | model-ready weekly dataset and feature registry | `mmo stage --mart`, `colab/03_features/` |
 | `model` | training runs, metrics, ROI per channel, weekly predictions, optimiser plans | `colab/04_models/02_save_model_results.py` |
 
 ## Repository layout
 
 ```
-├── src/mmo/              Python package: config, secrets, database, CLI
+├── src/mmo/              Python package: config, secrets, migrations, warehouse, CLI
 ├── sql/migrations/       versioned warehouse schema, applied with `mmo migrate`
 ├── colab/                original notebook cells, being moved into src/mmo stage by stage
 │   ├── 01_data_collection/
-│   ├── 02_warehouse/
 │   ├── 03_features/
 │   ├── 04_models/
 │   └── 05_optimization/
@@ -62,6 +61,8 @@ cp .env.example .env       # fill in SUPABASE_DB_URL
 make test
 mmo migrate                # create or update the warehouse schemas
 mmo status
+mmo stage                  # raw -> weekly staging (add --mart for the model dataset)
+mmo validate               # 70+ data quality checks, exit 1 on any ERROR
 ```
 
 In Google Colab:
@@ -70,7 +71,26 @@ In Google Colab:
 !pip install -q "mmo[collect,model] @ git+https://github.com/guunathan/media_marketing_optimization.git"
 ```
 
+Then load the DataFrames the collection notebook produced:
+
+```python
+from mmo.warehouse import load_raw
+from mmo.warehouse.common import connect
+
+conn = connect()
+load_raw(conn, globals())
+```
+
 Secrets are read from environment variables, then Colab Secrets, then a local `.env` file. Nothing secret is stored in the repository; see [`.env.example`](.env.example) for the names.
+
+## Data quality
+
+`mmo validate` writes every check to `meta.validation_result`, so the history of data quality is queryable in SQL. Checks include:
+
+- raw: row counts and per-column sums and null counts match the source DataFrame, no duplicate rows, no gaps in daily series, no future dates, non-negative spend and revenue, value ranges (temperature, PM2.5, percentages, shares), every row flagged real or simulated
+- staging: weeks start on Monday, no missing weeks, summed columns reconcile with raw
+- mart: target reconciles with raw, splits do not overlap and run train → valid → test, no feature that only exists after the training period, every column documented in `meta.mart_feature`
+- database size against the Supabase Free plan limit
 
 ## Data sources
 
@@ -88,7 +108,7 @@ The full list of the 40 datasets, with source and method for each, is in [`colab
 | Stage | State |
 |---|---|
 | Data collection (40 datasets) | done, in Colab cells |
-| Warehouse schema and loaders | done; schema versioned and tested in CI |
+| Warehouse: load, staging, validation | done as `mmo.warehouse` with CLI and tests; output identical to the original notebook code on a Postgres 16 test run |
 | Cleaning, transform, feature selection | done, in Colab cells |
 | Model comparison | done. Best test MAPE 4.4% (Chronos-2) vs 16.2% naive; no model yet recovers channel ROI well enough to drive the budget |
 | Budget optimiser | built and tested on simulated truth; waits for a model that passes the rule |
