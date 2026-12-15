@@ -38,7 +38,7 @@ flowchart LR
 ## Repository layout
 
 ```
-├── src/mmo/              Python package: config, secrets, migrations, ingestion, warehouse, CLI
+├── src/mmo/              Python package: config, secrets, migrations, ingestion, simulation, warehouse, CLI
 ├── sql/migrations/       versioned warehouse schema, applied with `mmo migrate`
 ├── colab/                original notebook cells, being moved into src/mmo stage by stage
 │   ├── 01_data_collection/
@@ -56,7 +56,7 @@ flowchart LR
 ```bash
 git clone https://github.com/guunathan/media_marketing_optimization.git
 cd media_marketing_optimization
-make setup                 # pip install -e ".[dev]"
+make setup                 # pip install -e ".[dev,collect]"
 cp .env.example .env       # fill in SUPABASE_DB_URL
 make test
 mmo migrate                # create or update the warehouse schemas
@@ -94,7 +94,7 @@ Secrets are read from environment variables, then Colab Secrets, then a local `.
 
 ## Data sources
 
-Public sources are collected by `mmo.ingestion` (`from mmo.ingestion import collect; collect()` returns every table as a DataFrame, under the same names the warehouse loader expects). The full list of the 40 datasets, with source and method for each, is in [`colab/01_data_collection/README.md`](colab/01_data_collection/README.md). Every raw table carries its source URL, extraction time and an `is_synthetic` flag in `meta.source`.
+Public sources are collected by `mmo.ingestion` (`collect()` returns every table as a DataFrame, under the same names the warehouse loader expects) and simulated data by `mmo.simulation` (`run(ns)` adds the simulator output and every derived table to the same namespace). The full list of the 40 datasets, with source and method for each, is in [`colab/01_data_collection/README.md`](colab/01_data_collection/README.md). Every raw table carries its source URL, extraction time and an `is_synthetic` flag in `meta.source`.
 
 ## Modelling approach
 
@@ -108,7 +108,8 @@ Public sources are collected by `mmo.ingestion` (`from mmo.ingestion import coll
 | Stage | State |
 |---|---|
 | Data collection: 12 public sources | done as `mmo.ingestion` (holidays, Open-Meteo weather, calendars, DOPA population, Wikipedia pageviews, EPPO fuel, PCD + Open-Meteo PM2.5, event flags); HTTP clients injectable, mocked in tests, bundled snapshots as fallback; output identical to the original notebook code |
-| Data collection: simulation and Kaggle (28 datasets) | done, in Colab cells; moving to `mmo.simulation` next |
+| Data collection: simulation (25 datasets) | done as `mmo.simulation`: PySiMMMulator with Meta CPM and Google Search CPC market scalers (from SEC filings), then 24 derived steps (campaigns, costs, reach, funnel, orders, profit, lift tests, calibrated target y); full chain tested offline and output identical to the original notebook code |
+| Data collection: Kaggle sets, data catalog | in Colab cells; moving to the package with `mmo ingest` / `mmo load` next |
 | Warehouse: load, staging, validation | done as `mmo.warehouse` with CLI and tests; output identical to the original notebook code on a Postgres 16 test run |
 | Cleaning, transform, feature selection | done, in Colab cells |
 | Model comparison | done. Best test MAPE 4.4% (Chronos-2) vs 16.2% naive; no model yet recovers channel ROI well enough to drive the budget |
