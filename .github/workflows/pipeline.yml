@@ -68,3 +68,13 @@ jobs:
       - name: Validate staging
         if: steps.config.outputs.enabled == 'true' && env.DRY_RUN != 'true'
         run: mmo validate --layers raw,staging --fail-on error
+      - name: Build model dataset
+        if: steps.config.outputs.enabled == 'true' && env.DRY_RUN != 'true'
+        run: mmo -v features --out reports
+      - name: Upload feature reports
+        if: steps.config.outputs.enabled == 'true' && env.DRY_RUN != 'true' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: feature-reports
+          path: reports/
+          if-no-files-found: ignore
