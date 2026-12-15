@@ -14,7 +14,7 @@ End-to-end project that splits a fixed ad budget across Facebook, Instagram, Tik
 ```mermaid
 flowchart LR
     subgraph DE["Data engineering"]
-        S["Public sources<br/>APIs, Kaggle, PySiMMMulator"] --> I["Ingest + simulate"]
+        S["Public sources<br/>APIs, Kaggle, PySiMMMulator"] --> I["mmo ingest<br/>collect + simulate + catalog"]
         I --> R[("raw<br/>1 table per source")]
         R -->|validate| ST[("staging<br/>weekly, Monday")]
         ST --> M[("mart<br/>clean + transform")]
@@ -30,7 +30,7 @@ flowchart LR
 | Layer | Holds | Built by |
 |---|---|---|
 | `meta` | source registry, load and build runs, validation results, train/valid/test split | migrations + loaders |
-| `raw` | one table per source, exactly as collected, with load id and extraction time | `mmo.warehouse.load_raw` |
+| `raw` | one table per source, exactly as collected, with load id and extraction time | `mmo ingest` |
 | `staging` | every raw table aligned to Monday weeks (Asia/Bangkok), aggregation rule logged per column | `mmo stage` |
 | `mart` | model-ready weekly dataset and feature registry | `mmo stage --mart`, `colab/03_features/` |
 | `model` | training runs, metrics, ROI per channel, weekly predictions, optimiser plans | `colab/04_models/02_save_model_results.py` |
@@ -38,15 +38,15 @@ flowchart LR
 ## Repository layout
 
 ```
-├── src/mmo/              Python package: config, secrets, migrations, ingestion, simulation, warehouse, CLI
+├── src/mmo/              Python package: ingestion, simulation, catalog, warehouse, migrations, CLI
 ├── sql/migrations/       versioned warehouse schema, applied with `mmo migrate`
 ├── colab/                original notebook cells, being moved into src/mmo stage by stage
-│   ├── 01_data_collection/
 │   ├── 03_features/
 │   ├── 04_models/
 │   └── 05_optimization/
-├── tests/                unit tests and migration tests against Postgres 16
-├── .github/workflows/    CI: lint, tests, migrations on a fresh Postgres
+├── docs/                 data sources: all 40 datasets and the module that builds each
+├── tests/                unit tests, mocked-API tests, end-to-end pipeline test on Postgres 16
+├── .github/workflows/    ci.yml: lint + tests on every push; pipeline.yml: weekly ingest -> validate -> staging
 ├── Makefile
 └── pyproject.toml
 ```
@@ -61,6 +61,8 @@ cp .env.example .env       # fill in SUPABASE_DB_URL
 make test
 mmo migrate                # create or update the warehouse schemas
 mmo status
+mmo ingest --dry-run       # collect public data, simulate, build the data catalog (no database writes)
+mmo ingest                 # same, then load every registered table into raw
 mmo stage                  # raw -> weekly staging (add --mart for the model dataset)
 mmo validate               # 70+ data quality checks, exit 1 on any ERROR
 ```
@@ -71,12 +73,14 @@ In Google Colab:
 !pip install -q "mmo[collect,model] @ git+https://github.com/guunathan/media_marketing_optimization.git"
 ```
 
-Then load the DataFrames the collection notebook produced:
+Then collect, simulate and load everything from a notebook, keeping every table as a notebook variable:
 
 ```python
+from mmo.pipeline import collect_all
 from mmo.warehouse import load_raw
 from mmo.warehouse.common import connect
 
+collect_all(ns=globals())
 conn = connect()
 load_raw(conn, globals())
 ```
@@ -94,7 +98,7 @@ Secrets are read from environment variables, then Colab Secrets, then a local `.
 
 ## Data sources
 
-Public sources are collected by `mmo.ingestion` (`collect()` returns every table as a DataFrame, under the same names the warehouse loader expects) and simulated data by `mmo.simulation` (`run(ns)` adds the simulator output and every derived table to the same namespace). The full list of the 40 datasets, with source and method for each, is in [`colab/01_data_collection/README.md`](colab/01_data_collection/README.md). Every raw table carries its source URL, extraction time and an `is_synthetic` flag in `meta.source`.
+Public sources are collected by `mmo.ingestion` (`collect()` returns every table as a DataFrame, under the same names the warehouse loader expects) and simulated data by `mmo.simulation` (`run(ns)` adds the simulator output and every derived table to the same namespace). `mmo.catalog` registers every table with its source, method and grain, and flags anomalies with a rolling robust z-score. The full list of the 40 datasets, with source and method for each, is in [`docs/data_sources.md`](docs/data_sources.md). Every raw table carries its source URL, extraction time and an `is_synthetic` flag in `meta.source`.
 
 ## Modelling approach
 
@@ -109,11 +113,11 @@ Public sources are collected by `mmo.ingestion` (`collect()` returns every table
 |---|---|
 | Data collection: 12 public sources | done as `mmo.ingestion` (holidays, Open-Meteo weather, calendars, DOPA population, Wikipedia pageviews, EPPO fuel, PCD + Open-Meteo PM2.5, event flags); HTTP clients injectable, mocked in tests, bundled snapshots as fallback; output identical to the original notebook code |
 | Data collection: simulation (25 datasets) | done as `mmo.simulation`: PySiMMMulator with Meta CPM and Google Search CPC market scalers (from SEC filings), then 24 derived steps (campaigns, costs, reach, funnel, orders, profit, lift tests, calibrated target y); full chain tested offline and output identical to the original notebook code |
-| Data collection: Kaggle sets, data catalog | in Colab cells; moving to the package with `mmo ingest` / `mmo load` next |
+| Kaggle sets, data catalog, anomaly flags | done as `mmo.ingestion.kaggle` and `mmo.catalog`; `mmo ingest` runs collection, simulation, catalog and raw load in one command, tested end to end on Postgres 16 with mocked APIs |
 | Warehouse: load, staging, validation | done as `mmo.warehouse` with CLI and tests; output identical to the original notebook code on a Postgres 16 test run |
 | Cleaning, transform, feature selection | done, in Colab cells |
 | Model comparison | done. Best test MAPE 4.4% (Chronos-2) vs 16.2% naive; no model yet recovers channel ROI well enough to drive the budget |
 | Budget optimiser | built and tested on simulated truth; waits for a model that passes the rule |
-| Scheduled pipeline | planned: weekly GitHub Actions run of ingest → validate → staging → features |
+| Scheduled pipeline | `.github/workflows/pipeline.yml`: every Monday 08:00 Bangkok time, migrate → ingest → validate raw → staging → validate; runs once the repository secrets are set, can also be started by hand (with a dry-run option) |
 
 Refactoring plan: each Colab stage becomes a module in `src/mmo` with a CLI command (`mmo ingest`, `mmo stage`, `mmo features`, `mmo train`, `mmo optimize`), tests, and a scheduled workflow. Heavy Bayesian and Chronos training stays in Colab and calls the same package.

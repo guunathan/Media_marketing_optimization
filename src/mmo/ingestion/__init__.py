@@ -19,6 +19,7 @@ SOURCES: dict[str, str] = {
     "pm25": "pm25:build",
     "general_interest": "wikipedia:general_interest",
     "event_flags": "event_flags:build",
+    "kaggle": "kaggle:build",
 }
 
 

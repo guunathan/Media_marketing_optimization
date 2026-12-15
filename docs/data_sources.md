@@ -1,25 +1,28 @@
-# 01_data_collection
+# Data sources
 
 รายการข้อมูลดิบทั้ง 40 ชุดของโปรเจกต์ (เลขลำดับเดิมจาก Colab notebook `ads_survey.ipynb`) และตำแหน่งโค้ดปัจจุบัน
 
-ข้อมูลจริงจากแหล่งสาธารณะอยู่ใน `mmo.ingestion` ส่วนข้อมูลจำลอง (PySiMMMulator และตารางโฆษณา/ยอดขายที่สร้างต่อจากผลจำลอง) อยู่ใน `mmo.simulation` ใน notebook รันตามลำดับนี้ (ชื่อตัวแปรเหมือนเดิมทุกตาราง):
+ข้อมูลจริงจากแหล่งสาธารณะและ Kaggle อยู่ใน `mmo.ingestion` ข้อมูลจำลอง (PySiMMMulator และตารางที่สร้างต่อจากผลจำลอง) อยู่ใน `mmo.simulation` และ data catalog กับ anomaly flags อยู่ใน `mmo.catalog` รันทั้งหมดได้ด้วยคำสั่งเดียว:
 
-```python
-# 1) 01_kaggle_datasets.py (ยังเป็น cell เดิม)
-from mmo.ingestion import collect
-import mmo.simulation
-
-globals().update(collect())      # ข้อมูลจริงสาธารณะ
-mmo.simulation.run(globals())    # PySiMMMulator + 24 ขั้นตอนต่อจากผลจำลอง
-# 2) 35_data_catalog_and_anomaly_flags.py และ 38_register_y_in_data_catalog.py (ยังเป็น cell เดิม)
+```bash
+mmo ingest --dry-run   # เก็บข้อมูล + จำลอง + ทำ catalog โดยยังไม่เขียนลงฐานข้อมูล
+mmo ingest             # ทำแบบเดียวกันแล้วโหลดเข้า raw ใน Supabase
 ```
 
-ติดตั้งแพ็กเกจด้วย `pip install -e ".[collect]"` และตั้ง `META_CONTACT_EMAIL` (env, Colab Secrets หรือ `.env`) ก่อน เพราะ Meta CPM scaler ดึงตัวเลขจาก SEC ซึ่งต้องมีอีเมลใน User-Agent
+ใน Colab ใช้แบบนี้ได้ (ชื่อตัวแปรเหมือนเดิมทุกตาราง):
+
+```python
+from mmo.pipeline import collect_all
+
+collect_all(ns=globals())
+```
+
+ติดตั้งแพ็กเกจด้วย `pip install -e ".[collect]"` และตั้ง `META_CONTACT_EMAIL` กับ `KAGGLE_USERNAME` / `KAGGLE_KEY` (env, Colab Secrets หรือ `.env`) ก่อน เพราะ Meta CPM scaler ดึงตัวเลขจาก SEC ซึ่งต้องมีอีเมลใน User-Agent
 
 | # | ข้อมูล | โค้ด |
 |---|---|---|
 | 00 | PySiMMMulator simulation (CONFIG เป็นบาท: CPM/CPC ไทยจาก Stackmatix, WordStream, Relevant Audience, AOV 500 บาท, CVR จาก MHI funnel; Meta CPM scaler, Google Search CPC scaler) | `mmo.simulation.simulator` |
-| 01 | Kaggle datasets (7 sets) | `colab/01_data_collection/01_kaggle_datasets.py` |
+| 01 | Kaggle datasets (7 sets) | `mmo.ingestion.kaggle` |
 | 02 | Thai holidays (holidays library) | `mmo.ingestion.holidays_th` |
 | 03 | Weather (Open-Meteo, Bangkok) | `mmo.ingestion.weather` |
 | 04 | Thai festival calendar (weekly) | `mmo.ingestion.festival` |
@@ -53,8 +56,8 @@ mmo.simulation.run(globals())    # PySiMMMulator + 24 ขั้นตอนต�
 | 32 | General online interest proxy: Thai Wikipedia daily pageviews (whole site, Wikimedia API) | `mmo.ingestion.wikipedia` |
 | 33 | Event flags: government stimulus, major events & platform changes (real dates, 2015–2025) | `mmo.ingestion.event_flags` |
 | 34 | Lift experiments: geo holdout & conversion lift (simulated from PySiMMMulator, 2015–2025; เลือกฐานรายได้ได้ `LX_REVENUE_BASE` = auto / calibrated / sim) | `mmo.simulation.lift_experiments` |
-| 35 | Data catalog & anomaly flags (data_source / extracted_at / api_version / is_imputed / is_synthetic / anomaly_flag) | `colab/01_data_collection/35_data_catalog_and_anomaly_flags.py` |
+| 35 | Data catalog & anomaly flags (data_source / extracted_at / api_version / is_imputed / is_synthetic / anomaly_flag) | `mmo.catalog` |
 | 36 | Config check: ROAS เทียบ benchmark, conversions เทียบ funnel (MHI / WordStream), กำไรตามจริง (THB CONFIG) | `mmo.simulation.config_check` |
 | 37 | Target y แผน B: baseline revenue ปรับเทียบจากหลักฐานสาธารณะ (e-Conomy SEA, Criteo 11.11, Priceza ช่วงโควิด) ยอดจากโฆษณาใช้ของ sim เดิม + ตรวจ y ใหม่ | `mmo.simulation.target_y` |
-| 38 | ลงทะเบียนตาราง y แผน B (y_calibrated_daily / y_true_control_effects / y_calibration_targets) ใน data_catalog_df เพื่อโหลดเข้า Supabase | `colab/01_data_collection/38_register_y_in_data_catalog.py` |
+| 38 | ลงทะเบียนตาราง y แผน B (y_calibrated_daily / y_true_control_effects / y_calibration_targets) ใน data_catalog_df เพื่อโหลดเข้า Supabase | `mmo.catalog.register_target_y` |
 | 39 | สร้าง lift test ใหม่บน y แผน B (หน่วยทดลองชุดเดิม, ผลจริง true_* ไม่เปลี่ยน) | `mmo.simulation.lift_on_target_y` |

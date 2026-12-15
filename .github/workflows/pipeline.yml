@@ -1,0 +1,70 @@
+name: pipeline
+
+on:
+  schedule:
+    - cron: "0 1 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Collect and catalog only, do not write to the warehouse"
+        type: boolean
+        default: false
+
+concurrency:
+  group: pipeline
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  weekly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      META_CONTACT_EMAIL: ${{ secrets.META_CONTACT_EMAIL }}
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+    steps:
+      - name: Check configuration
+        id: config
+        run: |
+          if [ -z "$META_CONTACT_EMAIL" ]; then
+            echo "::notice::META_CONTACT_EMAIL secret is not set, skipping the pipeline"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          elif [ "$DRY_RUN" != "true" ] && [ -z "$SUPABASE_DB_URL" ]; then
+            echo "::notice::SUPABASE_DB_URL secret is not set, skipping the pipeline"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.enabled == 'true'
+      - uses: actions/setup-python@v5
+        if: steps.config.outputs.enabled == 'true'
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install
+        if: steps.config.outputs.enabled == 'true'
+        run: pip install ".[collect]"
+      - name: Collect only (dry run)
+        if: steps.config.outputs.enabled == 'true' && env.DRY_RUN == 'true'
+        run: mmo -v ingest --dry-run
+      - name: Migrate
+        if: steps.config.outputs.enabled == 'true' && env.DRY_RUN != 'true'
+        run: mmo migrate
+      - name: Ingest and load raw
+        if: steps.config.outputs.enabled == 'true' && env.DRY_RUN != 'true'
+        run: mmo -v ingest
+      - name: Validate raw
+        if: steps.config.outputs.enabled == 'true' && env.DRY_RUN != 'true'
+        run: mmo validate --layers raw
+      - name: Build staging
+        if: steps.config.outputs.enabled == 'true' && env.DRY_RUN != 'true'
+        run: mmo -v stage
+      - name: Validate staging
+        if: steps.config.outputs.enabled == 'true' && env.DRY_RUN != 'true'
+        run: mmo validate --layers raw,staging --fail-on error

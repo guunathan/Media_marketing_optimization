@@ -135,3 +135,22 @@ def test_wikipedia_rate_limit_gives_up():
     client = wikipedia.Client(FakeSession(lambda u, p: FakeResponse(status_code=429)), sleep=no_sleep)
     with pytest.raises(RuntimeError, match="rate-limited"):
         client.article_views("en.wikipedia", "Shopee")
+
+
+def test_kaggle_reads_every_table_and_survives_failed_download(tmp_path):
+    from mmo.ingestion import kaggle
+
+    (tmp_path / "sub").mkdir()
+    pd.DataFrame({"a": [1, 2], "b": ["x", ""]}).to_csv(tmp_path / "sub" / "one.csv", index=False)
+    pd.DataFrame({"a": [3]}).to_csv(tmp_path / "two.tsv", sep="\t", index=False)
+    (tmp_path / "readme.md").write_text("not a table")
+
+    def downloader(handle):
+        if handle == "bad/handle":
+            raise RuntimeError("403")
+        return str(tmp_path)
+
+    out = kaggle.build({"ds1": "good/handle", "ds2": "bad/handle"}, downloader=downloader)
+    assert out["ds2"] is None
+    assert set(out["ds1"]) == {"one.csv", "two.tsv"}
+    assert out["ds1"]["one.csv"]["b"].isna().sum() == 1

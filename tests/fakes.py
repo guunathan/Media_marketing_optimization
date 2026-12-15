@@ -163,3 +163,17 @@ def statcounter(url: str, params: dict) -> FakeResponse:
         m + "," + ",".join(f"{x:.2f}" for x in r) for m, r in zip(months, w, strict=True)
     ]
     return FakeResponse("\n".join(lines).encode())
+
+
+def router(url: str, params: dict) -> FakeResponse:
+    if "archive-api.open-meteo.com" in url:
+        return FakeResponse(payload=open_meteo_archive(params))
+    if "air-quality-api.open-meteo.com" in url:
+        return FakeResponse(payload=open_meteo_air(params))
+    if "wikimedia.org" in url:
+        return wikimedia(url, params)
+    if "sec.gov" in url:
+        return sec_edgar(url, params)
+    if "statcounter.com" in url:
+        return statcounter(url, params)
+    return FakeResponse(status_code=503)
