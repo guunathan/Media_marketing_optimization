@@ -17,7 +17,8 @@ flowchart LR
         S["Public sources<br/>APIs, Kaggle, PySiMMMulator"] --> I["mmo ingest<br/>collect + simulate + catalog"]
         I --> R[("raw<br/>1 table per source")]
         R -->|validate| ST[("staging<br/>weekly, Monday")]
-        ST --> M[("mart<br/>clean + transform")]
+        ST --> F["mmo features<br/>clean, transform, select"]
+        F --> M[("mart<br/>model dataset")]
     end
     subgraph DS["Data science"]
         M --> T["Train 10 models<br/>scored vs true ROI"]
@@ -32,21 +33,20 @@ flowchart LR
 | `meta` | source registry, load and build runs, validation results, train/valid/test split | migrations + loaders |
 | `raw` | one table per source, exactly as collected, with load id and extraction time | `mmo ingest` |
 | `staging` | every raw table aligned to Monday weeks (Asia/Bangkok), aggregation rule logged per column | `mmo stage` |
-| `mart` | model-ready weekly dataset and feature registry | `mmo stage --mart`, `colab/03_features/` |
+| `mart` | model-ready weekly dataset (`mmm_model_weekly`) with train/valid/test views; every column documented in `meta.model_feature` | `mmo features` |
 | `model` | training runs, metrics, ROI per channel, weekly predictions, optimiser plans | `colab/04_models/02_save_model_results.py` |
 
 ## Repository layout
 
 ```
-├── src/mmo/              Python package: ingestion, simulation, catalog, warehouse, migrations, CLI
+├── src/mmo/              Python package: ingestion, simulation, catalog, warehouse, features, migrations, CLI
 ├── sql/migrations/       versioned warehouse schema, applied with `mmo migrate`
 ├── colab/                original notebook cells, being moved into src/mmo stage by stage
-│   ├── 03_features/
 │   ├── 04_models/
 │   └── 05_optimization/
-├── docs/                 data sources: all 40 datasets and the module that builds each
+├── docs/                 data sources (all 40 datasets) and the feature pipeline (cleaning, transform, selection)
 ├── tests/                unit tests, mocked-API tests, end-to-end pipeline test on Postgres 16
-├── .github/workflows/    ci.yml: lint + tests on every push; pipeline.yml: weekly ingest -> validate -> staging
+├── .github/workflows/    ci.yml: lint + tests on every push; pipeline.yml: weekly ingest -> validate -> staging -> features
 ├── Makefile
 └── pyproject.toml
 ```
@@ -65,6 +65,7 @@ mmo ingest --dry-run       # collect public data, simulate, build the data catal
 mmo ingest                 # same, then load every registered table into raw
 mmo stage                  # raw -> weekly staging (add --mart for the model dataset)
 mmo validate               # 70+ data quality checks, exit 1 on any ERROR
+mmo features --out reports # clean, transform, select features, publish mart.mmm_model_weekly
 ```
 
 In Google Colab:
@@ -102,6 +103,7 @@ Public sources are collected by `mmo.ingestion` (`collect()` returns every table
 
 ## Modelling approach
 
+- Features: see [`docs/features.md`](docs/features.md) for the cleaning, transform and selection rules and how leakage is kept out.
 - Target: weekly revenue, log-transformed. Spend is scaled on the training period only; adstock and saturation are fitted inside the models.
 - Split by time: train 2015–2023, validation 2024, test 2025. Model choice is locked on validation before the test set is read.
 - Models: seasonal naive, log-Ridge MMM, hybrid NLS MMM, Bayesian hybrid MMM (PyMC), PyMC-Marketing MMM, SARIMAX, gradient boosting, Prophet, Chronos-2 zero-shot, plus lift-test calibrated variants.
@@ -115,9 +117,9 @@ Public sources are collected by `mmo.ingestion` (`collect()` returns every table
 | Data collection: simulation (25 datasets) | done as `mmo.simulation`: PySiMMMulator with Meta CPM and Google Search CPC market scalers (from SEC filings), then 24 derived steps (campaigns, costs, reach, funnel, orders, profit, lift tests, calibrated target y); full chain tested offline and output identical to the original notebook code |
 | Kaggle sets, data catalog, anomaly flags | done as `mmo.ingestion.kaggle` and `mmo.catalog`; `mmo ingest` runs collection, simulation, catalog and raw load in one command, tested end to end on Postgres 16 with mocked APIs |
 | Warehouse: load, staging, validation | done as `mmo.warehouse` with CLI and tests; output identical to the original notebook code on a Postgres 16 test run |
-| Cleaning, transform, feature selection | done, in Colab cells |
+| Cleaning, transform, feature selection | done as `mmo.features` with `mmo features` (about 1,000 cleaned columns down to 40 final features); tested on Postgres 16 and identical to the original notebook output (see [`docs/features.md`](docs/features.md)) |
 | Model comparison | done. Best test MAPE 4.4% (Chronos-2) vs 16.2% naive; no model yet recovers channel ROI well enough to drive the budget |
 | Budget optimiser | built and tested on simulated truth; waits for a model that passes the rule |
-| Scheduled pipeline | `.github/workflows/pipeline.yml`: every Monday 08:00 Bangkok time, migrate → ingest → validate raw → staging → validate; runs once the repository secrets are set, can also be started by hand (with a dry-run option) |
+| Scheduled pipeline | `.github/workflows/pipeline.yml`: every Monday 08:00 Bangkok time, migrate → ingest → validate raw → staging → validate → features (reports kept as a run artifact); runs once the repository secrets are set, can also be started by hand (with a dry-run option) |
 
 Refactoring plan: each Colab stage becomes a module in `src/mmo` with a CLI command (`mmo ingest`, `mmo stage`, `mmo features`, `mmo train`, `mmo optimize`), tests, and a scheduled workflow. Heavy Bayesian and Chronos training stays in Colab and calls the same package.

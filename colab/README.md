@@ -6,10 +6,9 @@ Each stage is being moved into the `mmo` package (`src/mmo`) as plain functions 
 
 | Folder | Notebook stage | Target module |
 |---|---|---|
-| `03_features/` | cleaning, transform, EDA and feature selection | `mmo.features` |
 | `04_models/` | model comparison and saving results to schema `model` | `mmo.models` |
 | `05_optimization/` | budget optimiser comparison | `mmo.optimize` |
 
-Already moved: data collection (`01_data_collection/`) is now `mmo.ingestion`, `mmo.simulation` and `mmo.catalog`, run with `mmo ingest`; the warehouse (`02_warehouse/`) is now `mmo.warehouse`. See [`docs/data_sources.md`](../docs/data_sources.md) for where each dataset comes from.
+Already moved: cleaning, transform and feature selection (`03_features/`) are now `mmo.features`, run with `mmo features`; data collection (`01_data_collection/`) is now `mmo.ingestion`, `mmo.simulation` and `mmo.catalog`, run with `mmo ingest`; the warehouse (`02_warehouse/`) is now `mmo.warehouse`. See [`docs/data_sources.md`](../docs/data_sources.md) for where each dataset comes from.
 
 The SQL that these cells expect is in `sql/migrations/` and is applied with `mmo migrate`.

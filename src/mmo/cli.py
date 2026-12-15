@@ -84,6 +84,46 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_features(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from mmo import features
+    from mmo.warehouse.common import connect as wh_connect
+
+    with wh_connect(args.dsn, app="mmo_features") as conn:
+        run = features.run(conn, publish_mart=not args.dry_run)
+    sel, ds = run.selection, run.dataset
+    print(f"clean: {run.cleaned.weekly.shape[0]} weeks x {run.cleaned.weekly.shape[1]} columns")
+    print(f"transform: {run.transformed.model.shape[1]} columns")
+    print(f"selected groups: {', '.join(sel.chosen_groups) or '-'} (ridge alpha {sel.alpha})")
+    for r in sel.holdout.itertuples():
+        print(f"  {r.model:30} valid MAPE {r.valid_mape_pct:.2f}%")
+    print(f"final dataset: {ds.data.shape[0]} weeks x {ds.data.shape[1]} columns, {len(ds.features.features)} features")
+    issues = ds.checks[ds.checks["n"] > 0]
+    for r in issues.itertuples():
+        print(f"  check {r.check}: {r.n}")
+    if args.out:
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        tables = {
+            "clean_report": run.cleaned.report,
+            "transform_log": run.transformed.log,
+            "feature_relationship": run.relationship,
+            "selection_rounds": sel.rounds,
+            "group_cv_scores": sel.cv_scores,
+            "roi_recovery": sel.roi_recovery,
+            "final_fields": ds.fields,
+            "final_dataset": ds.data,
+        }
+        for name, df in tables.items():
+            df.to_csv(out / f"{name}.csv", index=False)
+        print(f"reports written to {out}")
+    if run.build_id is not None:
+        print(f"build_id={run.build_id}")
+    hard = issues[~issues["check"].isin(["identical_columns", "near_duplicate_feature_pairs"])]
+    return 1 if len(hard) else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mmo", description="Media mix modelling pipeline")
     parser.add_argument("--version", action="version", version=f"mmo {__version__}")
@@ -112,6 +152,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dsn", help=dsn_help)
     p.add_argument("--mart", action="store_true", help="also build mart.mmm_weekly and mart.feature_weekly")
     p.set_defaults(func=_cmd_stage)
+
+    p = sub.add_parser("features", help="clean, transform and select features from staging, publish the model dataset")
+    p.add_argument("--dsn", help=dsn_help)
+    p.add_argument("--dry-run", action="store_true", help="build everything but do not write mart.mmm_model_weekly")
+    p.add_argument("--out", help="folder for CSV reports (cleaning, transform log, selection, final fields)")
+    p.set_defaults(func=_cmd_features)
 
     p = sub.add_parser("validate", help="run data quality checks and store them in meta.validation_result")
     p.add_argument("--dsn", help=dsn_help)

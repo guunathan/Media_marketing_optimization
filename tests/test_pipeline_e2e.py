@@ -7,7 +7,7 @@ import pytest
 import requests
 from fakes import FakeSession, eppo_p09, kaggle_conversion_data, router
 
-from mmo import cli, ingestion, pipeline
+from mmo import cli, features, ingestion, pipeline
 from mmo.db import migrate
 from mmo.ingestion import fuel_price, pm25, population, weather, wikipedia
 from mmo.simulation import simulator
@@ -65,7 +65,7 @@ def test_cli_rejects_unknown_source(capsys):
 
 
 @pytest.mark.skipif(not DSN, reason="TEST_DATABASE_URL not set")
-def test_ingest_load_stage_validate(ns):
+def test_ingest_load_stage_validate_features(ns):
     name = f"mmo_e2e_{uuid.uuid4().hex[:8]}"
     with psycopg.connect(DSN, autocommit=True) as admin:
         admin.execute(f"create database {name}")
@@ -81,6 +81,12 @@ def test_ingest_load_stage_validate(ns):
         assert build(conn, StagingOptions(build_mart=False)) == {"staging": "success"}
         report = validate(conn)
         assert report.attrs["n_error"] == 0, report[~report.passed & (report.severity == "ERROR")].to_string()
+        run = features.run(conn)
+        assert run.build_id is not None
+        assert run.cleaned.target[0] == "wk_y_calibrated_daily"
+        n = conn.execute("select count(*) from mart.mmm_model_weekly").fetchone()[0]
+        assert n == len(run.dataset.data) > 500
+        assert "true_roi" in run.selection.roi_recovery
     finally:
         conn.close()
         with psycopg.connect(DSN, autocommit=True) as admin:
