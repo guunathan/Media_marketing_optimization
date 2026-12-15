@@ -11,6 +11,6 @@ Each stage is being moved into the `mmo` package (`src/mmo`) as plain functions 
 | `04_models/` | model comparison and saving results to schema `model` | `mmo.models` |
 | `05_optimization/` | budget optimiser comparison | `mmo.optimize` |
 
-Already moved: `02_warehouse/` is now `mmo.warehouse` (see the main README).
+Already moved: `02_warehouse/` is now `mmo.warehouse`, and the 12 public-source cells of `01_data_collection/` (holidays, weather, calendars, population, Wikipedia, fuel, PM2.5, event flags) are now `mmo.ingestion`.
 
 The SQL that these cells expect is in `sql/migrations/` and is applied with `mmo migrate`.
