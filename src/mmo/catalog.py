@@ -7,7 +7,6 @@ import time
 
 import numpy as np
 import pandas as pd
-import psutil
 
 DC_RESEARCHED_AT = "2026-12-12"
 
@@ -688,6 +687,8 @@ def _dc_version(spec):
 
 def _dc_session_start():
     try:
+        import psutil
+
         return pd.Timestamp(psutil.Process(os.getpid()).create_time(), unit="s", tz="UTC")
     except Exception:
         return pd.NaT
