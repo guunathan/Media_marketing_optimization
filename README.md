@@ -34,19 +34,18 @@ flowchart LR
 | `raw` | one table per source, exactly as collected, with load id and extraction time | `mmo ingest` |
 | `staging` | every raw table aligned to Monday weeks (Asia/Bangkok), aggregation rule logged per column | `mmo stage` |
 | `mart` | model-ready weekly dataset (`mmm_model_weekly`) with train/valid/test views; every column documented in `meta.model_feature` | `mmo features` |
-| `model` | training runs, metrics, ROI per channel, weekly predictions, optimiser plans | `colab/04_models/02_save_model_results.py` |
+| `model` | training runs, metrics, ROI per channel, weekly predictions, optimiser plans; fitted PyMC models as `.nc` files in Supabase Storage | `mmo train --save` |
 
 ## Repository layout
 
 ```
-├── src/mmo/              Python package: ingestion, simulation, catalog, warehouse, features, migrations, CLI
+├── src/mmo/              Python package: ingestion, simulation, catalog, warehouse, features, models, migrations, CLI
 ├── sql/migrations/       versioned warehouse schema, applied with `mmo migrate`
 ├── colab/                original notebook cells, being moved into src/mmo stage by stage
-│   ├── 04_models/
 │   └── 05_optimization/
-├── docs/                 data sources (all 40 datasets) and the feature pipeline (cleaning, transform, selection)
+├── docs/                 data sources (all 40 datasets), the feature pipeline, model comparison and selection rule
 ├── tests/                unit tests, mocked-API tests, end-to-end pipeline test on Postgres 16
-├── .github/workflows/    ci.yml: lint + tests on every push; pipeline.yml: weekly ingest -> validate -> staging -> features
+├── .github/workflows/    ci.yml: lint + tests on every push; pipeline.yml: weekly ingest -> validate -> staging -> features -> train
 ├── Makefile
 └── pyproject.toml
 ```
@@ -66,6 +65,7 @@ mmo ingest                 # same, then load every registered table into raw
 mmo stage                  # raw -> weekly staging (add --mart for the model dataset)
 mmo validate               # 70+ data quality checks, exit 1 on any ERROR
 mmo features --out reports # clean, transform, select features, publish mart.mmm_model_weekly
+mmo train --save           # compare the fast models vs seasonal naive, save runs to schema model
 ```
 
 In Google Colab:
@@ -84,6 +84,17 @@ from mmo.warehouse.common import connect
 collect_all(ns=globals())
 conn = connect()
 load_raw(conn, globals())
+```
+
+Bayesian models are slow on two CPUs, so they run in Colab with the same package:
+
+```python
+from mmo.models import CompareOptions, compare, load_model_data, save_model_files, save_runs
+
+d = load_model_data(conn)
+res = compare(d, CompareOptions(focus=("pymc_marketing_lift", "fs33")))
+run_ids = save_runs(conn, d, res)
+save_model_files(conn, res, run_ids)
 ```
 
 Secrets are read from environment variables, then Colab Secrets, then a local `.env` file. Nothing secret is stored in the repository; see [`.env.example`](.env.example) for the names.
@@ -107,7 +118,7 @@ Public sources are collected by `mmo.ingestion` (`collect()` returns every table
 - Target: weekly revenue, log-transformed. Spend is scaled on the training period only; adstock and saturation are fitted inside the models.
 - Split by time: train 2015–2023, validation 2024, test 2025. Model choice is locked on validation before the test set is read.
 - Models: seasonal naive, log-Ridge MMM, hybrid NLS MMM, Bayesian hybrid MMM (PyMC), PyMC-Marketing MMM, SARIMAX, gradient boosting, Prophet, Chronos-2 zero-shot, plus lift-test calibrated variants.
-- A model is allowed to drive the budget only if it beats the naive baseline and its total ad contribution is within 0.5–2× the simulator's truth.
+- A model is allowed to drive the budget only if it beats the naive baseline, its total ad contribution is within 0.5–2× the simulator's truth and, for Bayesian models, it has converged (R-hat ≤ 1.05, divergences ≤ 1%). See [`docs/models.md`](docs/models.md).
 
 ## Current status
 
@@ -118,8 +129,8 @@ Public sources are collected by `mmo.ingestion` (`collect()` returns every table
 | Kaggle sets, data catalog, anomaly flags | done as `mmo.ingestion.kaggle` and `mmo.catalog`; `mmo ingest` runs collection, simulation, catalog and raw load in one command, tested end to end on Postgres 16 with mocked APIs |
 | Warehouse: load, staging, validation | done as `mmo.warehouse` with CLI and tests; output identical to the original notebook code on a Postgres 16 test run |
 | Cleaning, transform, feature selection | done as `mmo.features` with `mmo features` (about 1,000 cleaned columns down to 40 final features); tested on Postgres 16 and identical to the original notebook output (see [`docs/features.md`](docs/features.md)) |
-| Model comparison | done. Best test MAPE 4.4% (Chronos-2) vs 16.2% naive; no model yet recovers channel ROI well enough to drive the budget |
+| Model comparison | done as `mmo.models` with `mmo train` (13 models, results saved to schema `model`); fast models identical to the original notebook output. Best test MAPE 4.1% (PyMC-Marketing with lift tests) vs 16.2% naive; no model yet recovers channel ROI well enough to drive the budget |
 | Budget optimiser | built and tested on simulated truth; waits for a model that passes the rule |
-| Scheduled pipeline | `.github/workflows/pipeline.yml`: every Monday 08:00 Bangkok time, migrate → ingest → validate raw → staging → validate → features (reports kept as a run artifact); runs once the repository secrets are set, can also be started by hand (with a dry-run option) |
+| Scheduled pipeline | `.github/workflows/pipeline.yml`: every Monday 08:00 Bangkok time, migrate → ingest → validate raw → staging → validate → features → train fast models (reports kept as run artifacts); runs once the repository secrets are set, can also be started by hand (with a dry-run option) |
 
 Refactoring plan: each Colab stage becomes a module in `src/mmo` with a CLI command (`mmo ingest`, `mmo stage`, `mmo features`, `mmo train`, `mmo optimize`), tests, and a scheduled workflow. Heavy Bayesian and Chronos training stays in Colab and calls the same package.
