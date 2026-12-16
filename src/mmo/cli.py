@@ -124,6 +124,56 @@ def _cmd_features(args: argparse.Namespace) -> int:
     return 1 if len(hard) else 0
 
 
+def _cmd_train(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    import pandas as pd
+
+    from mmo import models
+    from mmo.warehouse.common import connect as wh_connect
+
+    if args.models == "light":
+        names = list(models.LIGHT_MODELS)
+    elif args.models == "all":
+        names = list(models.ALL_MODELS)
+    else:
+        names = [x.strip() for x in args.models.split(",") if x.strip()]
+    unknown = sorted(set(names) - set(models.ALL_MODELS))
+    if unknown:
+        print(f"unknown models: {', '.join(unknown)} (known: {', '.join(models.ALL_MODELS)})", file=sys.stderr)
+        return 2
+    sampler = {"draws": args.draws, "tune": args.tune, "chains": args.chains, "target_accept": args.target_accept}
+    focus = tuple(args.focus.split(":", 1)) if args.focus else None
+    opts = models.CompareOptions(models=names, focus=focus, sampler=sampler, focus_sampler=sampler)
+    data_opts = models.DataOptions(feature_sets=[x.strip() for x in args.feature_sets.split(",") if x.strip()])
+    with wh_connect(args.dsn, app="mmo_train") as conn:
+        data = models.load_model_data(conn, data_opts)
+        res = models.compare(data, opts)
+        run_ids = models.save_runs(conn, data, res) if args.save else {}
+    lb = res.leaderboard.sort_values("valid_MAPE_%")
+    print(f"build_id={data.build_id} weeks={data.n} lift tests={len(data.lift_all)}")
+    for _, r in lb.iterrows():
+        roi = f"  ROI MAE {r['ROI_MAE']:.3f}" if pd.notna(r.get("ROI_MAE")) else ""
+        test = f"  test {r['test_MAPE_%']:6.2f}%" if pd.notna(r.get("test_MAPE_%")) else ""
+        tag = f"  [{r['selected']}]" if r["selected"] else ""
+        print(f"  {r['model']:22} {r['feature_set']:5} valid {r['valid_MAPE_%']:6.2f}%{test}{roi}{tag}")
+    print(f"best forecast: {res.best_forecast}; budget model: {res.best_budget or 'none passes the rule'}")
+    for key, err in res.errors.items():
+        print(f"  failed {key[0]} {key[1]}: {err[:200]}")
+    if args.out:
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        res.leaderboard.to_csv(out / "leaderboard.csv", index=False)
+        res.roi.to_csv(out / "roi_compare.csv", index=False)
+        res.predictions.to_csv(out / "predictions.csv", index=False)
+        res.lift_audit.to_csv(out / "lift_audit.csv", index=False)
+        res.lift_channel.to_csv(out / "lift_audit_channel.csv", index=False)
+        print(f"reports written to {out}")
+    if run_ids:
+        print(f"saved {len(run_ids)} runs to schema model")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mmo", description="Media mix modelling pipeline")
     parser.add_argument("--version", action="version", version=f"mmo {__version__}")
@@ -158,6 +208,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="build everything but do not write mart.mmm_model_weekly")
     p.add_argument("--out", help="folder for CSV reports (cleaning, transform log, selection, final fields)")
     p.set_defaults(func=_cmd_features)
+
+    p = sub.add_parser("train", help="train and compare MMM models on the model dataset, scored against true ROI")
+    p.add_argument("--dsn", help=dsn_help)
+    p.add_argument("--models", default="light", help="'light' (default, no PyMC), 'all', or a comma-separated list")
+    p.add_argument(
+        "--feature-sets", default="fs40,fs33", help="feature sets to try (fs40 = all, fs33 = without added groups)"
+    )
+    p.add_argument(
+        "--focus", help="run one model and feature set plus the naive baseline, e.g. pymc_marketing_lift:fs33"
+    )
+    p.add_argument("--draws", type=int, default=500)
+    p.add_argument("--tune", type=int, default=700)
+    p.add_argument("--chains", type=int, default=2)
+    p.add_argument("--target-accept", type=float, default=0.9)
+    p.add_argument("--save", action="store_true", help="save runs, metrics, ROI and predictions to schema model")
+    p.add_argument("--out", help="folder for CSV reports")
+    p.set_defaults(func=_cmd_train)
 
     p = sub.add_parser("validate", help="run data quality checks and store them in meta.validation_result")
     p.add_argument("--dsn", help=dsn_help)

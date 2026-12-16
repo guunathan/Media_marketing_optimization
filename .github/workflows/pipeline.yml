@@ -49,7 +49,7 @@ jobs:
           cache: pip
       - name: Install
         if: steps.config.outputs.enabled == 'true'
-        run: pip install ".[collect]"
+        run: pip install ".[collect,model]"
       - name: Collect only (dry run)
         if: steps.config.outputs.enabled == 'true' && env.DRY_RUN == 'true'
         run: mmo -v ingest --dry-run
@@ -71,10 +71,13 @@ jobs:
       - name: Build model dataset
         if: steps.config.outputs.enabled == 'true' && env.DRY_RUN != 'true'
         run: mmo -v features --out reports
-      - name: Upload feature reports
+      - name: Train fast models and save results
+        if: steps.config.outputs.enabled == 'true' && env.DRY_RUN != 'true'
+        run: mmo -v train --models light --save --out reports/models
+      - name: Upload reports
         if: steps.config.outputs.enabled == 'true' && env.DRY_RUN != 'true' && always()
         uses: actions/upload-artifact@v4
         with:
-          name: feature-reports
+          name: pipeline-reports
           path: reports/
           if-no-files-found: ignore
