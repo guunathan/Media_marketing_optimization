@@ -150,6 +150,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
         data = models.load_model_data(conn, data_opts)
         res = models.compare(data, opts)
         run_ids = models.save_runs(conn, data, res) if args.save else {}
+        files = models.save_model_files(conn, res, run_ids) if args.save and args.save_files else {}
     lb = res.leaderboard.sort_values("valid_MAPE_%")
     print(f"build_id={data.build_id} weeks={data.n} lift tests={len(data.lift_all)}")
     for _, r in lb.iterrows():
@@ -171,6 +172,80 @@ def _cmd_train(args: argparse.Namespace) -> int:
         print(f"reports written to {out}")
     if run_ids:
         print(f"saved {len(run_ids)} runs to schema model")
+    for key, path in (files or {}).items():
+        print(f"model file for {key[0]} {key[1]}: {path}")
+    return 0
+
+
+def _cmd_optimize(args: argparse.Namespace) -> int:
+    import json
+    from pathlib import Path
+
+    from mmo import models, optimize
+    from mmo.warehouse.common import connect as wh_connect
+
+    methods = [x.strip() for x in args.methods.split(",") if x.strip()] if args.methods else None
+    unknown = sorted(set(methods or []) - set(optimize.METHODS))
+    if unknown:
+        print(f"unknown methods: {', '.join(unknown)} (known: {', '.join(optimize.METHODS)})", file=sys.stderr)
+        return 2
+    opts = optimize.OptimizeOptions(
+        plan_window=args.plan_window, budget_thb=args.budget, draws=args.posterior_draws, methods=methods
+    )
+    with wh_connect(args.dsn, app="mmo_optimize") as conn:
+        data = models.load_model_data(conn)
+        run_id, key = args.run_id, None
+        if args.run_id is not None:
+            row = conn.execute(
+                "select model_name, feature_set from model.training_run where run_id = %s", (args.run_id,)
+            ).fetchone()
+            if not row:
+                print(f"run_id {args.run_id} not found in model.training_run", file=sys.stderr)
+                return 2
+            key = (row[0], row[1])
+            resp = optimize.ModelResponse.from_mmm(models.load_model(conn, args.run_id), data, draws=opts.draws)
+        elif args.model_file:
+            from pymc_marketing.mmm import MMM
+
+            resp = optimize.ModelResponse.from_mmm(MMM.load(args.model_file), data, draws=opts.draws)
+        else:
+            name, fs = args.fit.split(":", 1)
+            if name not in ("pymc_marketing_mmm", "pymc_marketing_lift") or fs not in data.feature_sets:
+                print("--fit needs pymc_marketing_mmm or pymc_marketing_lift and a feature set", file=sys.stderr)
+                return 2
+            sampler = {
+                "draws": args.draws,
+                "tune": args.tune,
+                "chains": args.chains,
+                "target_accept": args.target_accept,
+            }
+            mdl = models.PyMCMarketingMMM(
+                data, data.feature_sets[fs], use_lift=name.endswith("_lift"), sampler=sampler
+            ).fit(data.tr)
+            key = (name, fs)
+            resp = optimize.ModelResponse.from_model(mdl, data, draws=opts.draws)
+        truth, check = optimize.prepare_truth(conn, data.chan) if not args.no_truth else (None, {"ok": False})
+        res = optimize.optimize(data, resp, truth=truth, truth_check=check, options=opts, model_key=key)
+        opt_id = optimize.save_optimizer(conn, res, run_id, data.chan) if args.save else None
+    sel = res.results[res.results["window"] == opts.select_window].sort_values(res.rule_metric, ascending=False)
+    print(f"model {key or args.model_file}; truth check {'passed' if check.get('ok') else 'not used'}")
+    for _, r in sel.iterrows():
+        true = f"  true lift {r['true_lift_%']:+7.2f}%" if r["true_rev"] == r["true_rev"] else ""
+        tag = "  (upper bound, not eligible)" if not r["eligible"] else ""
+        print(f"  {r['method']:20} model lift {r['model_lift_%']:+7.2f}%{true}{tag}")
+    print(f"champion: {res.champion} (rule: highest {res.rule_metric} on {opts.select_window})")
+    plan = res.final_plan
+    for _, r in plan.iterrows():
+        print(f"  {r['channel']:15} {int(r['budget_thb']):>15,} THB  ({r['share_%']:5.1f}%)")
+    if args.out:
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        res.results.to_csv(out / "optimizer_compare.csv", index=False)
+        plan.to_csv(out / "final_plan.csv", index=False)
+        (out / "selection.json").write_text(json.dumps(models.save.plain_json(res.selection()), indent=2))
+        print(f"reports written to {out}")
+    if opt_id is not None:
+        print(f"saved optimizer run opt_id {opt_id} to schema model")
     return 0
 
 
@@ -223,8 +298,32 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--chains", type=int, default=2)
     p.add_argument("--target-accept", type=float, default=0.9)
     p.add_argument("--save", action="store_true", help="save runs, metrics, ROI and predictions to schema model")
+    p.add_argument(
+        "--save-files", action="store_true", help="with --save, upload fitted PyMC-Marketing models to Storage"
+    )
     p.add_argument("--out", help="folder for CSV reports")
     p.set_defaults(func=_cmd_train)
+
+    p = sub.add_parser("optimize", help="split the ad budget across channels with a fitted PyMC-Marketing model")
+    p.add_argument("--dsn", help=dsn_help)
+    src = p.add_mutually_exclusive_group()
+    src.add_argument("--run-id", type=int, help="use the model file saved for this model.training_run run_id")
+    src.add_argument("--model-file", help="use a local PyMC-Marketing .nc file")
+    src.add_argument(
+        "--fit", default="pymc_marketing_lift:fs33", help="fit this model now (default pymc_marketing_lift:fs33)"
+    )
+    p.add_argument("--draws", type=int, default=1000, help="sampler draws when fitting")
+    p.add_argument("--tune", type=int, default=1500)
+    p.add_argument("--chains", type=int, default=4)
+    p.add_argument("--target-accept", type=float, default=0.95)
+    p.add_argument("--posterior-draws", type=int, default=300, help="posterior draws used by the optimiser")
+    p.add_argument("--methods", help="comma-separated methods (default: all ten)")
+    p.add_argument("--plan-window", default="test", help="split whose weeks the final plan covers")
+    p.add_argument("--budget", type=float, help="total budget in THB for the final plan (default: actual spend)")
+    p.add_argument("--no-truth", action="store_true", help="do not rebuild the simulator's true response curve")
+    p.add_argument("--save", action="store_true", help="save results and the final plan to schema model")
+    p.add_argument("--out", help="folder for CSV reports")
+    p.set_defaults(func=_cmd_optimize)
 
     p = sub.add_parser("validate", help="run data quality checks and store them in meta.validation_result")
     p.add_argument("--dsn", help=dsn_help)
