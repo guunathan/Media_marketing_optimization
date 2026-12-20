@@ -34,16 +34,15 @@ flowchart LR
 | `raw` | one table per source, exactly as collected, with load id and extraction time | `mmo ingest` |
 | `staging` | every raw table aligned to Monday weeks (Asia/Bangkok), aggregation rule logged per column | `mmo stage` |
 | `mart` | model-ready weekly dataset (`mmm_model_weekly`) with train/valid/test views; every column documented in `meta.model_feature` | `mmo features` |
-| `model` | training runs, metrics, ROI per channel, weekly predictions, optimiser plans; fitted PyMC models as `.nc` files in Supabase Storage | `mmo train --save` |
+| `model` | training runs, metrics, ROI per channel, weekly predictions, optimiser plans (`v_final_plan`); fitted PyMC models as `.nc` files in Supabase Storage | `mmo train --save`, `mmo optimize --save` |
 
 ## Repository layout
 
 ```
-├── src/mmo/              Python package: ingestion, simulation, catalog, warehouse, features, models, migrations, CLI
+├── src/mmo/              Python package: ingestion, simulation, catalog, warehouse, features, models, optimize, CLI
 ├── sql/migrations/       versioned warehouse schema, applied with `mmo migrate`
-├── colab/                original notebook cells, being moved into src/mmo stage by stage
-│   └── 05_optimization/
-├── docs/                 data sources (all 40 datasets), the feature pipeline, model comparison and selection rule
+├── notebooks/            thin Colab notebooks that install the package and call it (pipeline, models, optimiser)
+├── docs/                 data sources (all 40 datasets), feature pipeline, model comparison, budget optimiser
 ├── tests/                unit tests, mocked-API tests, end-to-end pipeline test on Postgres 16
 ├── .github/workflows/    ci.yml: lint + tests on every push; pipeline.yml: weekly ingest -> validate -> staging -> features -> train
 ├── Makefile
@@ -66,6 +65,7 @@ mmo stage                  # raw -> weekly staging (add --mart for the model dat
 mmo validate               # 70+ data quality checks, exit 1 on any ERROR
 mmo features --out reports # clean, transform, select features, publish mart.mmm_model_weekly
 mmo train --save           # compare the fast models vs seasonal naive, save runs to schema model
+mmo optimize --run-id 42 --save  # split the budget with a saved PyMC-Marketing model, save the plan
 ```
 
 In Google Colab:
@@ -86,7 +86,7 @@ conn = connect()
 load_raw(conn, globals())
 ```
 
-Bayesian models are slow on two CPUs, so they run in Colab with the same package:
+Bayesian models are slow on two CPUs, so they run in Colab with the same package ([`notebooks/02_models.ipynb`](notebooks/02_models.ipynb)):
 
 ```python
 from mmo.models import CompareOptions, compare, load_model_data, save_model_files, save_runs
@@ -95,6 +95,17 @@ d = load_model_data(conn)
 res = compare(d, CompareOptions(focus=("pymc_marketing_lift", "fs33")))
 run_ids = save_runs(conn, d, res)
 save_model_files(conn, res, run_ids)
+```
+
+The budget optimiser then loads the saved model ([`notebooks/03_budget_optimizer.ipynb`](notebooks/03_budget_optimizer.ipynb)):
+
+```python
+from mmo import models, optimize
+
+resp = optimize.ModelResponse.from_mmm(models.load_model(conn, run_id), d)
+truth, check = optimize.prepare_truth(conn, d.chan)
+res = optimize.optimize(d, resp, truth=truth, truth_check=check)
+optimize.save_optimizer(conn, res, run_id, d.chan)
 ```
 
 Secrets are read from environment variables, then Colab Secrets, then a local `.env` file. Nothing secret is stored in the repository; see [`.env.example`](.env.example) for the names.
@@ -130,7 +141,7 @@ Public sources are collected by `mmo.ingestion` (`collect()` returns every table
 | Warehouse: load, staging, validation | done as `mmo.warehouse` with CLI and tests; output identical to the original notebook code on a Postgres 16 test run |
 | Cleaning, transform, feature selection | done as `mmo.features` with `mmo features` (about 1,000 cleaned columns down to 40 final features); tested on Postgres 16 and identical to the original notebook output (see [`docs/features.md`](docs/features.md)) |
 | Model comparison | done as `mmo.models` with `mmo train` (13 models, results saved to schema `model`); fast models identical to the original notebook output. Best test MAPE 4.1% (PyMC-Marketing with lift tests) vs 16.2% naive; no model yet recovers channel ROI well enough to drive the budget |
-| Budget optimiser | built and tested on simulated truth; waits for a model that passes the rule |
+| Budget optimiser | done as `mmo.optimize` with `mmo optimize`: 10 allocation methods on the model's posterior, scored on the simulator's true response curve with an oracle upper bound, champion locked on validation, final plan in whole baht saved to `model.v_final_plan`; identical to the original notebook output (see [`docs/optimizer.md`](docs/optimizer.md)). Waits for a model that passes the budget rule before the plan is used |
 | Scheduled pipeline | `.github/workflows/pipeline.yml`: every Monday 08:00 Bangkok time, migrate → ingest → validate raw → staging → validate → features → train fast models (reports kept as run artifacts); runs once the repository secrets are set, can also be started by hand (with a dry-run option) |
 
-Refactoring plan: each Colab stage becomes a module in `src/mmo` with a CLI command (`mmo ingest`, `mmo stage`, `mmo features`, `mmo train`, `mmo optimize`), tests, and a scheduled workflow. Heavy Bayesian and Chronos training stays in Colab and calls the same package.
+Every stage is a module in `src/mmo` with a CLI command (`mmo ingest`, `mmo stage`, `mmo features`, `mmo train`, `mmo optimize`) and tests; the weekly workflow runs everything up to the fast models. Heavy Bayesian and Chronos training and the optimiser run in Colab through the thin notebooks in `notebooks/`, calling the same package.
