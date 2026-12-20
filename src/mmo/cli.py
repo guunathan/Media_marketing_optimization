@@ -249,6 +249,22 @@ def _cmd_optimize(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_report(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from mmo import report
+    from mmo.warehouse.common import connect as wh_connect
+
+    with wh_connect(args.dsn, app="mmo_report") as conn:
+        data = report.load(conn, run_id=args.run_id, opt_id=args.opt_id)
+    paths = report.render(data, args.out)
+    (Path(args.out) / "results.md").write_text(report.summary_markdown(data))
+    for name, path in paths.items():
+        print(f"{name}: {path}")
+    print(f"summary table: {Path(args.out) / 'results.md'}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mmo", description="Media mix modelling pipeline")
     parser.add_argument("--version", action="version", version=f"mmo {__version__}")
@@ -324,6 +340,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--save", action="store_true", help="save results and the final plan to schema model")
     p.add_argument("--out", help="folder for CSV reports")
     p.set_defaults(func=_cmd_optimize)
+
+    p = sub.add_parser("report", help="draw result charts from schema model (models, ROI, optimiser, final plan)")
+    p.add_argument("--dsn", help=dsn_help)
+    p.add_argument("--out", default="docs/img", help="folder for the PNG charts and results.md")
+    p.add_argument("--run-id", type=int, help="training run for the ROI chart (default: the budget model)")
+    p.add_argument("--opt-id", type=int, help="optimizer run (default: the latest)")
+    p.set_defaults(func=_cmd_report)
 
     p = sub.add_parser("validate", help="run data quality checks and store them in meta.validation_result")
     p.add_argument("--dsn", help=dsn_help)

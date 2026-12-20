@@ -74,6 +74,9 @@ jobs:
       - name: Train fast models and save results
         if: steps.config.outputs.enabled == 'true' && env.DRY_RUN != 'true'
         run: mmo -v train --models light --save --out reports/models
+      - name: Result charts
+        if: steps.config.outputs.enabled == 'true' && env.DRY_RUN != 'true'
+        run: mmo report --out reports/charts
       - name: Upload reports
         if: steps.config.outputs.enabled == 'true' && env.DRY_RUN != 'true' && always()
         uses: actions/upload-artifact@v4
